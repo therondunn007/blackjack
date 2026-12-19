@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <title>Blackjack</title>
 <script>/* canonical-identity: anonymous sign-in, handle, friends and push tokens are per-origin; a deployment alias would mint a different player. Send alias visits to the live domain, preserving room links. */
-(function(){try{var c=new URL('__BLACKJACK_LIVE_URL__/');if(/\.vercel\.app$/.test(location.hostname)&&location.hostname!==c.hostname)location.replace(c.origin+'/'+location.search+location.hash);}catch(e){}})();
+(function(){try{var c=new URL('https://blackjack-two-peach.vercel.app/');if(/\.vercel\.app$/.test(location.hostname)&&location.hostname!==c.hostname)location.replace(c.origin+'/'+location.search+location.hash);}catch(e){}})();
 </script>
 <style>
 :root{
@@ -3493,7 +3493,7 @@ var FIREBASE_CONFIG={
   messagingSenderId:'402065821930',
   appId:'1:402065821930:web:0f5e76ba3c3ee9bc824793'
 };
-var MP_LIVE_BASE='__BLACKJACK_LIVE_URL__';
+var MP_LIVE_BASE='https://blackjack-two-peach.vercel.app';
 var MP={
   active:false, isHost:false, code:null, uid:null, mySeat:-1,
   db:null, roomRef:null, seats:null, meta:null,
