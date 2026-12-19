@@ -1,0 +1,32 @@
+{
+  "background_color": "#0b2e1f",
+  "description": "Blackjack with friends — live multiplayer, voice chat, and a dealer who never sleeps. Tokens only, no ads.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "icon-512.png",
+      "type": "image/png"
+    }
+  ],
+  "id": "./index.html",
+  "name": "Blackjack",
+  "orientation": "portrait",
+  "scope": "./",
+  "short_name": "Blackjack",
+  "start_url": "__BLACKJACK_LIVE_URL__",
+  "theme_color": "#14532d"
+}
