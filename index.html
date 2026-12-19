@@ -1627,7 +1627,7 @@ $('installNowBtn').addEventListener('click', function(){
 </script>
 <script>
 'use strict';
-var BLACKJACK_BUILD='2026-12-18b';
+var BLACKJACK_BUILD='2026-12-18c';
 /* ================= Blackjack engine + smart AI (inlined) ================= */
 /*
  * Blackjack engine — standalone, no dependencies, Node + browser.
@@ -4705,6 +4705,7 @@ function mpAttemptTakeover(){
    "Waiting for the lead card" with no cards anywhere and no way on. */
 function mpHostDrive(){
   if(!MP.isHost || !G) return;
+  mpSweepIntents(); /* replay guest moves placed while host was away */
   if(G.phase==='scoring'){ mpShowHostResult(); return; }
   if(G.phase==='playing') scheduleAI();
   else if(G.phase==='review') mpCheckReady();
@@ -5154,6 +5155,12 @@ function mpDetach(){
   MP._pendingWatching=false;
   MP._queueWatching=false;
   MP._chatWatching=false;
+  /* Host intent/ready listeners were just detached with everything
+     else — clear their guards too, or a host who rejoins/resumes in
+     this same page would never re-attach them and pending guest
+     intents would sit unprocessed forever (2026-12-18c). */
+  mpReadyListening=false; mpIntentsListening=false;
+  MP._intentsRoom=null; MP._readyRoom=null;
   if(typeof VC!=='undefined') VC.sigWatched={};
 }
 
@@ -5980,8 +5987,9 @@ function mpResetReady(){
 }
 var mpReadyListening=false;
 function mpListenReady(){
-  if(mpReadyListening || !MP.isHost) return;
-  mpReadyListening=true;
+  if(!MP.isHost || !MP.roomRef) return;
+  if(mpReadyListening && MP._readyRoom===MP.code){ mpSweepReady(); return; }
+  mpReadyListening=true; MP._readyRoom=MP.code;
   /* The database rules let the host read each seat's Ready tap, not the
      ready node as a whole — so listen seat by seat and merge them into
      the one map, exactly as the whole-node listener used to. */
@@ -5992,6 +6000,21 @@ function mpListenReady(){
         else MP.readyMap[String(seat)]=snap.val();
         mpCheckReady();
       });
+    })(s);
+  }
+}
+/* Replay sweep: read every seat's Ready tap once, so taps placed
+   while this host was offline/resuming are never missed even if a
+   value listener's first delivery is somehow skipped. */
+function mpSweepReady(){
+  if(!MP.isHost || !MP.roomRef) return;
+  for(var s=0;s<mpTableCount();s++){
+    (function(seat){
+      mpRef('ready/'+seat).once('value').then(function(snap){
+        if(snap.val()===null) delete MP.readyMap[String(seat)];
+        else MP.readyMap[String(seat)]=snap.val();
+        mpCheckReady();
+      }).catch(function(){});
     })(s);
   }
 }
@@ -6030,30 +6053,86 @@ function mpHostReady(){
   mpCheckReady();
 }
 var mpIntentsListening=false;
+/* One pending intent, handled idempotently. Intents normally carry
+   an id, but a bet written without one ({amount,seat,type} — seen
+   live Dec 18) must still be played: synthesize a dedupe key from
+   the seat, move, and the current deal/turn so a redelivery of the
+   same tap is ignored while the same bet next round still counts.
+   The node is cleared only after the intent is handled; an intent
+   that cannot apply YET (host still rebuilding) is kept and retried
+   by the sweep instead of being eaten. */
+function mpIntentKey(seat, intent){
+  if(intent.id) return String(intent.id);
+  var ctx=G ? (G.dealId||G.handNo||0)+':'+(G.turnNo||0)+':'+G.phase : 'nogame';
+  return 'noid:'+seat+':'+intent.type+':'+(intent.amount||'')+':'+ctx;
+}
+function mpHandleIntent(seat, intent){
+  if(!intent || !intent.type) return;
+  var key=mpIntentKey(seat, intent);
+  if(MP._processedIntents[key]){
+    mpRef('intents/'+seat).set(null).catch(function(){});
+    return;
+  }
+  var handled=mpApplyIntent(seat, intent);
+  if(handled===false){
+    /* Not applicable yet — keep it pending and retry shortly. */
+    MP._pendingIntents=MP._pendingIntents||{};
+    if(!MP._pendingIntents[seat]) MP._pendingIntents[seat]={intent:intent,since:Date.now()};
+    if(!MP._intentRetryTimer){
+      MP._intentRetryTimer=setTimeout(function(){
+        MP._intentRetryTimer=null; mpSweepIntents();
+      },900);
+    }
+    return;
+  }
+  MP._processedIntents[key]=true;
+  if(MP._pendingIntents) delete MP._pendingIntents[seat];
+  mpRef('intents/'+seat).set(null).catch(function(){});
+}
+/* Replay sweep: explicitly read every seat's intent node once.
+   Value listeners should deliver pre-existing intents on attach,
+   but the host-resume path must not depend on that alone — a guest
+   bet placed while the host was offline has to be picked up here. */
+function mpSweepIntents(){
+  if(!MP.isHost || !MP.roomRef) return;
+  for(var s=0;s<mpTableCount();s++){
+    (function(seat){
+      mpRef('intents/'+seat).once('value').then(function(snap){
+        var intent=snap.val();
+        if(intent) mpHandleIntent(seat, intent);
+      }).catch(function(){});
+    })(s);
+  }
+  mpSweepReady();
+}
 function mpWatchHostIntents(){
-  if(mpIntentsListening) { mpListenReady(); return; }
-  mpIntentsListening=true;
+  if(!MP.roomRef) return;
+  if(mpIntentsListening && MP._intentsRoom===MP.code){
+    /* Already listening at this table — still sweep, so a resume or
+       re-entry replays anything placed while we were away. */
+    mpSweepIntents(); mpListenReady(); return;
+  }
+  mpIntentsListening=true; MP._intentsRoom=MP.code;
   /* Same rules shape as Ready: the host may read each seat's intent
      node, not the intents node as a whole — listen seat by seat. */
   for(var s=0;s<mpTableCount();s++){
     (function(seat){
       mpListen(mpRef('intents/'+seat), 'value', function(snap){
         var intent=snap.val();
-        if(!intent || !intent.id || MP._processedIntents[intent.id]) return;
-        MP._processedIntents[intent.id]=true;
-        mpRef('intents/'+seat).set(null).catch(function(){});
-        mpApplyIntent(seat, intent);
+        if(intent) mpHandleIntent(seat, intent);
       });
     })(s);
   }
+  mpSweepIntents();
   mpListenReady();
 }
 function mpApplyIntent(absSeat, intent){
-  if(!G) return;
+  if(!G) return false; /* host still rebuilding — retry via sweep */
   /* Intents arrive keyed by absolute seat; the engine wants a view index. */
   var seat=mpAbsToView(absSeat);
   var p=G.players[seat];
-  if(!p || !p.remote) return; /* only friends' phones may move their seats */
+  if(!p) return false;
+  if(!p.remote) return true; /* only friends' phones may move their seats */
   if(intent.type==='nudge'){
     /* A nudge is not a move: it never plays a card and never changes
        the turn. The host just relays it in the public state, and —
@@ -6061,14 +6140,14 @@ function mpApplyIntent(absSeat, intent){
        on this phone too. Only a nudge naming the seat whose turn it
        actually is counts. */
     var tAbs=parseInt(intent.toSeat,10);
-    if(isNaN(tAbs)) return;
+    if(isNaN(tAbs)) return true;
     var tView=mpAbsToView(tAbs);
     var tp=G.players[tView];
-    if(G.phase!=='playing' || G.current!==tView || !tp || !tp.uid) return;
+    if(G.phase!=='playing' || G.current!==tView || !tp || !tp.uid) return true;
     MP._nudgeRelay={ id:intent.id||('n'+Date.now()), toUid:tp.uid, fromUid:p.uid||null, fromName:p.name, at:Date.now() };
     if(tView===0) nudgeShowBanner(MP._turnKey);
     mpHostSync();
-    return;
+    return true;
   }
   /* Every move intent is checked against the table exactly as the
      engine checks a local move: right seat, right phase, draw before
@@ -6077,15 +6156,23 @@ function mpApplyIntent(absSeat, intent){
      the guest's next public state shows the table as it stands. */
   var type=intent.type;
   if(type==='bet'){
-    if(G.phase!=='review') return;
+    if(G.phase!=='review') return true; /* stale bet for a dealt round */
     var amt=parseInt(intent.amount,10);
-    if(isNaN(amt)) return;
+    if(isNaN(amt)) return true;
     if(typeof applySeatAction==='function') applySeatAction(seat,{type:'bet',amount:amt});
-    return;
+    mpCheckReady();
+    return true;
   }
-  if(['hit','stand','double','split','insurance-yes','insurance-no'].indexOf(type)<0) return;
-  if(G.phase!=='playing' || G.current!==seat) return;
+  if(['hit','stand','double','split','insurance-yes','insurance-no'].indexOf(type)<0) return true;
+  if(G.phase!=='playing' || G.current!==seat){
+    /* Could be a move placed while the host was offline whose turn
+       has not quite arrived in the rebuilt state — defer briefly,
+       then drop it as stale so it can never fire on a later turn. */
+    var pend=MP._pendingIntents && MP._pendingIntents[absSeat];
+    return (pend && Date.now()-pend.since>20000) ? true : false;
+  }
   if(typeof applySeatAction==='function') applySeatAction(seat,{type:type});
+  return true;
 }
 
 /* ---- Guest: send moves, mirror the room ---- */
