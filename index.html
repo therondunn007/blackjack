@@ -749,6 +749,12 @@ a.ghost-btn{text-align:center;text-decoration:none;color:var(--text);box-sizing:
 @keyframes pkDeal{from{transform:translateY(-14px) rotateY(70deg);opacity:.2}to{transform:none;opacity:1}}
 .card.pk-deal{animation:pkDeal .35s ease}
 @media (prefers-reduced-motion: reduce){.card.pk-deal{animation:none}.pk-chip-fly{display:none}}
+/* Blackjack 18e: bet/turn bar always reachable, areas don't collapse */
+#reviewBar,#turnBar{position:sticky;bottom:8px;z-index:20;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+.board-cards{min-height:64px}
+.trick-area{min-height:118px}
+#hand{min-height:86px;align-items:center}
+
 </style>
 </head>
 <body data-deck="classic">
@@ -836,7 +842,7 @@ a.ghost-btn{text-align:center;text-decoration:none;color:var(--text);box-sizing:
       <div class="hand-label"><span id="handInfo">Your hand</span><span id="trickInfo"></span></div>
       <div class="hand" id="hand"></div>
       <div class="review-bar" id="reviewBar" hidden>
-        <p class="review-title">👀 Your hole cards are dealt — take your time</p>
+        <p class="review-title">🂡 Place your bet</p>
         <p class="small muted review-sub" id="reviewSummary">Look over your two cards below — there's no timer. Blinds are posted; tap Ready to start the betting.</p>
         <div class="raise-row" id="raiseRow">
           <input type="range" id="raiseSlider" min="20" max="1000" step="5" value="20" aria-label="Raise amount">
@@ -1627,7 +1633,7 @@ $('installNowBtn').addEventListener('click', function(){
 </script>
 <script>
 'use strict';
-var BLACKJACK_BUILD='2026-12-18d';
+var BLACKJACK_BUILD='2026-12-18e';
 /* ================= Blackjack engine + smart AI (inlined) ================= */
 /*
  * Blackjack engine — standalone, no dependencies, Node + browser.
@@ -3535,7 +3541,10 @@ el('tutExitBtn').addEventListener('click',function(){ exitTutorial(false); });
 
 /* ---------- init ---------- */
 loadLearned(); loadSettings(); renderProfileMenu();
-if(!/[?&]room=/.test(location.search)) loadSavedGame();
+/* Saved-game restore runs at the END of this script (see below):
+   restoring here crashed renderSeats (MP not yet initialized) and
+   killed every listener defined after this point, including the
+   Menu notifications toggle. */
 
 /* ================= Multiplayer — live tables over Firebase =================
    One room object in the Realtime Database is the single source of truth:
@@ -4526,7 +4535,7 @@ function nudgeTick(){
    seat is a human, and never on the waiting player's own phone or
    in solo play. After a tap it stays as "Nudged ✓" for that turn. */
 function nudgeButtonFor(viewIdx){
-  if(!MP.active || !G || G.phase!=='playing') return null;
+  if(typeof MP==='undefined' || !MP || !MP.active || !G || G.phase!=='playing') return null;
   if(viewIdx===0 || G.current!==viewIdx) return null;
   if(!MP._turnKey || Date.now()-MP._turnSince < NUDGE_AFTER_MS) return null;
   if(!nudgeSeatUid(viewIdx)) return null; /* AI seats never get one */
@@ -7640,15 +7649,25 @@ $('notifyLaterBtn').addEventListener('click', function(){
 });
 $('notifyBtn').addEventListener('click', function(){
   closeAll();
-  if(!pushSupported()){ toast('This browser can\'t show table notifications.'); return; }
-  pushMarkAsked();
+  if(!pushSupported()){ toast('Table notifications need a browser that supports push — open the installed app or Chrome on this phone, then try again.'); return; }
   if(pushIsOn()){
     pushDisable().then(function(){ toast('Table notifications off — no more join pop-ups on this phone.'); });
-  } else {
-    pushEnable(true).then(function(ok){
-      toast(ok ? 'Table notifications on — you\'ll get a pop-up when someone joins your table ♥' : 'Notifications didn\'t turn on — check your browser\'s notification permission for this site.');
-    });
+    return;
   }
+  if(Notification.permission==='denied'){
+    pushSyncMenuHint();
+    toast('Notifications are blocked for this site in your browser settings — allow them there (site settings → Notifications → Allow), then tap this again.');
+    return;
+  }
+  if(Notification.permission==='default'){
+    /* Game prompt first, then the browser Allow prompt. */
+    var ov=$('notifyOverlay'); if(ov){ ov.classList.add('on'); return; }
+  }
+  toast('Turning table notifications on…');
+  pushEnable(true).then(function(ok){
+    pushSyncMenuHint();
+    toast(ok ? 'Table notifications on — you\'ll get a pop-up when someone joins your table ♥' : 'Notifications didn\'t turn on — check your connection and your browser\'s notification permission for this site, then tap again.');
+  });
 });
 pushSyncMenuHint();
 $('joinNameBtn').addEventListener('click', mpJoinNameSubmit);
@@ -7766,6 +7785,9 @@ $('inviteCloseBtn').addEventListener('click', function(){ $('inviteOverlay').cla
   mpSetStatus('Joining table '+code+'…');
   mpJoin(code);
 })();
+/* Restore the autosaved solo game now that MP and every listener
+   exist. Wrapped so a bad save can never kill the script. */
+try{ if(!/[?&]room=/.test(location.search) && !(typeof MP!=='undefined'&&MP&&(MP.active||MP.joinPending))) loadSavedGame(); }catch(e){ if(window.console) console.warn('Blackjack: saved-game restore failed',e); }
 </script>
 <script>
 'use strict';
