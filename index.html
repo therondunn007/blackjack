@@ -866,7 +866,7 @@ a.ghost-btn{text-align:center;text-decoration:none;color:var(--text);box-sizing:
           <button class="big-btn" id="raiseBtn">Double</button>
           <button class="big-btn" id="splitBtn">Split</button>
         </div>
-        <div class="raise-row" id="raiseRow" style="display:none"></div><div class="quick-row" id="quickRow" style="display:none"></div>
+        <div class="raise-row" id="turnRaiseRow" style="display:none"></div><div class="quick-row" id="turnQuickRow" style="display:none"></div>
         <p class="small muted" style="margin:9px 0 0" id="turnHint"></p>
       </div>
       <button class="ghost-btn" id="topUpBtn" hidden>🪙 Top up to 1,000 tokens</button>
@@ -1633,7 +1633,7 @@ $('installNowBtn').addEventListener('click', function(){
 </script>
 <script>
 'use strict';
-var BLACKJACK_BUILD='2026-12-18e';
+var BLACKJACK_BUILD='2026-12-18f';
 /* ================= Blackjack engine + smart AI (inlined) ================= */
 /*
  * Blackjack engine — standalone, no dependencies, Node + browser.
@@ -2935,6 +2935,10 @@ function newDeal(){
   SEL=[]; pendingGuest=false;
   G.players.forEach(function(p){ if(!p.lastAction||p.lastAction.indexOf('Rebought')!==0) p.lastAction=''; p.points=0; });
   syncFromEngine(); G.phase='review';
+  /* Previous bet is the starting value between hands — adjustable
+     with the slider/quick bets before Deal, never locked (18f). */
+  var _bs=el('raiseSlider');
+  if(_bs) _bs.value=Math.max(MIN_BET,Math.min(MAX_BET,G.heroBet||50,G.players[0].chips||MAX_BET));
   if(typeof MP!=='undefined'&&MP&&MP.active&&MP.isHost){
     MP._allReady=false; if(typeof mpResetReady==='function') mpResetReady();
   }
@@ -3319,6 +3323,12 @@ function renderReviewBar(){
   rb.hidden=!inReview;
   if(!inReview) return;
   el('reviewSummary').textContent=handSummaryText();
+  /* Bet controls must be adjustable between hands: never leave the
+     slider/quick-bet rows hidden (18f — duplicate raiseRow/quickRow
+     IDs let the turn bar hide the review rows during play). */
+  var rr0=document.querySelector('#reviewBar .raise-row'), qr0=document.querySelector('#reviewBar .quick-row');
+  if(rr0) rr0.style.display='';
+  if(qr0) qr0.style.display='';
   var slider=el('raiseSlider'), amt=el('raiseAmt');
   var maxBet=Math.min(MAX_BET,G.players[0].chips+(G.players[0].hands[0]?G.players[0].hands[0].bet:0));
   if(slider){ slider.min=MIN_BET; slider.max=Math.max(MIN_BET,maxBet); slider.step=10;
@@ -3371,9 +3381,9 @@ function renderTurnBar(){
   var splitBtn=el('splitBtn');
   if(splitBtn){ splitBtn.style.display=G.stage==='insurance'?'none':'';
     splitBtn.disabled=pendingGuest||legal.indexOf('split')<0; }
-  var rr=el('raiseRow'), qr=el('quickRow');
-  if(rr) rr.style.display='none';
-  if(qr) qr.style.display='none';
+  /* Do NOT touch raiseRow/quickRow here: those live in the review
+     (betting) bar — hiding them left no way to adjust the bet
+     between hands (18f). */
   el('turnHint').textContent=coachOn?'Coach is on — the book play is above.':
     'Hit, stand, double or split. Dealer stands on all 17s.';
 }
@@ -3490,7 +3500,7 @@ el('readyBtn').addEventListener('click',function(){
   var amt=parseInt(el('raiseSlider').value,10)||50;
   G.heroBet=amt;
   if(isGuest()){
-    pendingGuest=true; MP._pendingBetAmt=amt; renderAll();
+    pendingGuest=true; MP._pendingBetAmt=amt; MP._lastBetAmt=amt; renderAll();
     if(pendingGuestTimer) clearTimeout(pendingGuestTimer);
     pendingGuestTimer=setTimeout(function(){
       if(!pendingGuest) return;
@@ -6446,7 +6456,11 @@ function mpApplyPublicNow(pub){
      back into review (a restarted game): if this phone's Ready tap from
      the deal before still counted as sent, tapping Ready for THIS deal
      would do nothing and the review pause would be gone for this guest. */
-  if(pub.dealId && MP._readyDealId!==pub.dealId){ MP._readyDealId=pub.dealId; MP._readySent=false; }
+  if(pub.dealId && MP._readyDealId!==pub.dealId){ MP._readyDealId=pub.dealId; MP._readySent=false;
+    /* New hand for a guest: previous bet is the slider's starting
+       value, adjustable before Deal (18f). */
+    if(pub.phase==='review' && MP._lastBetAmt){ var _gs=$('raiseSlider');
+      if(_gs) _gs.value=Math.max(MIN_BET,Math.min(MAX_BET,MP._lastBetAmt)); } }
   /* Bet ack: the public state now shows my bet at the amount I sent. */
   if(pendingGuest && pub.phase==='review' && MP._pendingBetAmt!=null
      && G.players[0] && G.players[0].bet===MP._pendingBetAmt){
