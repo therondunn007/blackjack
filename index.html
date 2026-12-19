@@ -1627,7 +1627,7 @@ $('installNowBtn').addEventListener('click', function(){
 </script>
 <script>
 'use strict';
-var BLACKJACK_BUILD='2026-12-18a';
+var BLACKJACK_BUILD='2026-12-18b';
 /* ================= Blackjack engine + smart AI (inlined) ================= */
 /*
  * Blackjack engine — standalone, no dependencies, Node + browser.
@@ -3173,9 +3173,9 @@ function renderSeats(){
       div.setAttribute('data-seat',i);
       div.className='opp'+(G.current===i&&G.phase==='playing'?' turn':'')+(away?' away':'');
       var cardsHtml=p.hands.length?p.hands.map(function(h){
-        return h.cards.map(function(c){ var s=suitOf(c);
+        return (h.cards||[]).map(function(c){ var s=suitOf(c);
           return '<span class="meld-card'+(s.red?' red':'')+'">'+rankLabel(c.rank)+s.sym+'</span>'; }).join(' ')+
-          (h.cards.length?' <span class="dt">'+handTotalTxt(h.cards)+'</span>':'');
+          ((h.cards||[]).length?' <span class="dt">'+handTotalTxt(h.cards)+'</span>':'');
       }).join('<br>'):'·';
       var status=away?'⏳ Away — waiting to reconnect':
         G.phase==='scoring'?signed(p.points||0)+' this round':
@@ -3223,7 +3223,7 @@ function renderHeroHand(){
         (G.current===0&&G.currentHandIdx===hi&&G.phase==='playing'?' · playing':'');
       wrap.appendChild(lab);
     }
-    h.cards.forEach(function(c){
+    (h.cards||[]).forEach(function(c){
       var n=cardEl(c,{});
       if(h.result&&h.net>0) n.classList.add('pk-win');
       wrap.appendChild(n);
@@ -4801,7 +4801,7 @@ function mpRebuildFromBackup(backup){
     players.push({
       name: seatInfo ? (cleanName(seatInfo.name)||'Player') : (cleanName(src.name||'')||playerNameFor(count, v)),
       human: !!uid, remote: !!uid && uid!==MP.uid, uid: uid,
-      hand:(src.hands&&src.hands[0]?src.hands[0].cards:[]), hands:src.hands||[], points:0, score:src.chips||0, chips:src.chips||0,
+      hand:(mpNormHands(src.hands)[0]?mpNormHands(src.hands)[0].cards:[]), hands:mpNormHands(src.hands), points:0, score:src.chips||0, chips:src.chips||0,
       bet:src.bet||0, lastAction:src.lastAction||'', botKey:src.botKey||null
     });
   }
@@ -4815,7 +4815,7 @@ function mpRebuildFromBackup(backup){
     turnNo:backup.turnNo||0, cardsPer:2, handNo:backup.handNo,
     dealId: backup.dealId || (backup.phase==='review' ? makeDealId() : null),
     over:false, stock:[], discard:[], topDiscard:null, melds:[], hasDrawn:false,
-    dealerCards:backup.dealerCards||[], dealerHoleHidden:!!backup.dealerHoleHidden, shoeCount:backup.shoeCount||0,
+    dealerCards:(typeof mpNormArr==='function'?mpNormArr(backup.dealerCards):(backup.dealerCards||[])), dealerHoleHidden:!!backup.dealerHoleHidden, shoeCount:backup.shoeCount||0,
     lastResult:backup.lastResult||null, engine:null, tutorial:false, heroBet:50
   };
   /* Restore the authoritative engine, rotating its seats from the old
@@ -5939,7 +5939,7 @@ function mpHostSync(){
   var pubJson=JSON.stringify(pub);
   if(pubJson!==MP.lastPubJson){
     MP.lastPubJson=pubJson;
-    mpRef('public').set(pub).catch(function(){});
+    mpRef('public').set(pub).catch(function(e){ if(!MP._syncErrShown){ MP._syncErrShown=true; toast('Table state is not reaching your friends ('+((e&&e.message)||'write denied')+') — check your connection.'); } });
   }
   /* Private hands: one node per player uid, holding only their cards. */
   var hands={};
@@ -6139,8 +6139,23 @@ function mpWatchGuestGame(){
     var pub=snap.val();
     if(!pub) return;
     MP.lastPub=pub;
-    mpApplyPublic(pub);
+    try{ mpApplyPublic(pub); }
+    catch(e){ mpSetLobbyStatus('The table state arrived but could not be shown ('+((e&&e.message)||e)+'). Leave and rejoin the table — if it repeats, tell the host.'); }
+  }, function(err){
+    mpSetLobbyStatus('Could not read the table state ('+((err&&err.message)||'permission denied')+'). Check your connection, then leave and rejoin.');
   });
+  /* Start watchdog: host says playing but no public state reaches
+     this phone -> say so in the lobby instead of waiting forever. */
+  if(MP._startWatchdog) clearTimeout(MP._startWatchdog);
+  MP._startWatchdog=setTimeout(function(){
+    if(MP.active && !MP.isHost && MP.meta && MP.meta.status==='playing' && !MP.lastPub
+       && $('lobbyOverlay').classList.contains('on')){
+      mpSetLobbyStatus('The host started, but the table state has not reached this phone yet. Check your connection — leave and rejoin with the same code if this stays.');
+      mpRef('public').once('value').then(function(snap){
+        var pub=snap.val(); if(pub){ MP.lastPub=pub; mpApplyPublic(pub); }
+      }).catch(function(){});
+    }
+  }, 9000);
 }
 /* ---- Guest: the room is the table ----
    Blackjack has no finished-trick hold (a turn is a single card),
@@ -6150,6 +6165,21 @@ function mpApplyPublic(pub){
   mpApplyPublicNow(pub);
 }
 
+/* RTDB strips empty arrays/objects and nulls, and may return arrays
+   as objects: a bet hand arrives with NO cards field at all. Every
+   array read from the room goes through here first — reading
+   h.cards.map on the stripped shape crashed guest rendering before
+   the betting bar could show (live guest-start bug, 2026-12-18). */
+function mpNormArr(v){
+  if(Array.isArray(v)) return v;
+  if(v&&typeof v==='object'){ var a=[]; Object.keys(v).forEach(function(k){
+    var i=parseInt(k,10); if(!isNaN(i)) a[i]=v[k]; });
+    return a.filter(function(x){ return x!==undefined; }); }
+  return [];
+}
+function mpNormHands(hands){
+  return mpNormArr(hands).map(function(h){ h=h||{}; h.cards=mpNormArr(h.cards); return h; });
+}
 function mpApplyPublicNow(pub){
   if(!MP.active || MP.isHost) return;
   /* Replacement records ride in the public state: if the host has
@@ -6191,8 +6221,8 @@ function mpApplyPublicNow(pub){
   var players=[];
   for(var v=0;v<count;v++){
     var abs=(v+mySeat)%count;
-    var src=pub.players[abs]||{name:'Player',score:0,hands:[]};
-    var hands=src.hands||[];
+    var src=(pub.players&&pub.players[abs])||{name:'Player',score:0,hands:[]};
+    var hands=mpNormHands(src.hands);
     players.push({ name:cleanName(src.name||'')||'Player', human:v===0, remote:v!==0&&!!src.uid,
       uid:src.uid||null, hand:(hands[0]&&hands[0].cards)||[], hands:hands,
       points:src.points||0, score:src.chips||0, chips:src.chips||0, bet:src.bet||0,
@@ -6204,7 +6234,7 @@ function mpApplyPublicNow(pub){
     currentHandIdx:pub.currentHandIdx||0, turnNo:pub.turnNo||0, cardsPer:2,
     handNo:pub.handNo, dealId:pub.dealId||null, over:false,
     stock:[], discard:[], topDiscard:null, melds:[], hasDrawn:false,
-    dealerCards:pub.dealerCards||[], dealerHoleHidden:!!pub.dealerHoleHidden,
+    dealerCards:mpNormArr(pub.dealerCards), dealerHoleHidden:!!pub.dealerHoleHidden,
     shoeCount:pub.shoeCount||0, lastResult:null, engine:null, tutorial:false, heroBet:50 };
   /* Card snap on guests: sound each card the moment it lands in the
      rebuilt trick — remote players' cards, the host's, and this
