@@ -35,5 +35,12 @@
       "auto"
     ]
   },
-  "handle_links": "preferred"
+  "handle_links": "preferred",
+  "prefer_related_applications": false,
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://blackjack-two-peach.vercel.app/manifest.webmanifest"
+    }
+  ]
 }
